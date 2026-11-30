@@ -1440,7 +1440,7 @@ export function FloorWorkspace(): ReactNode {
       enabled: snapKinds,
       allowed: snapLayerAllowed,
     }).filter((candidate) => annotationLinearSnap || (candidate.kind !== 'wallFace' && candidate.kind !== 'midpoint'))
-    const snap = resolveSnap(candidates, at, SNAP_ACQUISITION_PX / viewport.zoom, snapKinds)
+    const snap = resolveSnap(candidates, at, 1 / viewport.zoom, snapKinds)
     return snap === null ? at : snap.point
   }
 
