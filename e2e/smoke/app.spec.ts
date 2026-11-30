@@ -33,11 +33,15 @@ test('a cabinet edit survives a reload', async ({ page }) => {
   const before = await voidIds(page)
   const storedBefore = canonical(await storedProject(page, projectId))
 
-  // The space-label click-to-edit rect (DimensionLabels.tsx) covers the middle half of
-  // every void and swallows clicks aimed at its centre, so a real click has to land in
-  // the outer quarter — which is where a user's click actually reaches the void.
-  await page.getByTestId('void-unit-kitchen-base-hanging').click({ position: { x: 10, y: 10 } })
-  await page.getByRole('button', { name: 'Add Shelf' }).click()
+  // A click at the void's centre selects it (#93): the name target (DimensionLabels.tsx)
+  // covers the middle half of every void, and a single click on it is the void's own pick.
+  // The name target's centre is the void's centre, so this click lands exactly where the
+  // overlay used to swallow it.
+  const addShelf = page.getByRole('button', { name: 'Add Shelf' })
+  await expect(addShelf).toBeDisabled()
+  await page.getByTestId('section-name-unit-kitchen-base-hanging').click()
+  await expect(addShelf).toBeEnabled()
+  await addShelf.click()
 
   // Poll the stored Project rather than sleeping: the session writes behind React (#14).
   await expect.poll(async () => canonical(await storedProject(page, projectId))).not.toBe(storedBefore)

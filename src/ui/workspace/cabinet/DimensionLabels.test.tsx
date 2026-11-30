@@ -43,14 +43,18 @@ function makeUnit(voids: ReturnType<typeof makeVoid>[], overrides: Record<string
   } as unknown as UnitLayout
 }
 
-function renderLabels(props: Partial<React.ComponentProps<typeof DimensionLabels>> = {}) {
+function renderLabels(
+  props: Partial<React.ComponentProps<typeof DimensionLabels>> = {},
+  svgProps: React.SVGProps<SVGSVGElement> = {},
+) {
   const onOpenLabel = vi.fn()
   const onCommitLabel = vi.fn()
   const onCommitSize = vi.fn()
   const onClose = vi.fn()
   const onCloseLabel = vi.fn()
+  const onSelectNode = vi.fn()
   const result = render(
-    <svg>
+    <svg {...svgProps}>
       <DimensionLabels
         units={[makeUnit([makeVoid()])]}
         unit={mm}
@@ -62,11 +66,12 @@ function renderLabels(props: Partial<React.ComponentProps<typeof DimensionLabels
         onCommitSize={onCommitSize}
         onClose={onClose}
         onCloseLabel={onCloseLabel}
+        onSelectNode={onSelectNode}
         {...props}
       />
     </svg>,
   )
-  return { ...result, onOpenLabel, onCommitLabel, onCommitSize, onClose, onCloseLabel }
+  return { ...result, onOpenLabel, onCommitLabel, onCommitSize, onClose, onCloseLabel, onSelectNode }
 }
 
 describe('naming a section', () => {
@@ -148,5 +153,42 @@ describe('resizing a section', () => {
 
     expect(onCommitSize).not.toHaveBeenCalled()
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('clicking through the name target (#93)', () => {
+  it('a single click on the name target selects the void it covers', () => {
+    const { onSelectNode, onOpenLabel } = renderLabels()
+    fireEvent.click(screen.getByTestId('section-name-v1'))
+    expect(onSelectNode).toHaveBeenCalledWith('v1')
+    expect(onOpenLabel).not.toHaveBeenCalled()
+  })
+
+  it('the click does not reach the canvas behind it, so the background stays unclicked', () => {
+    const onCanvasClick = vi.fn()
+    const { onSelectNode } = renderLabels({}, { onClick: onCanvasClick })
+    fireEvent.click(screen.getByTestId('section-name-v1'))
+    expect(onSelectNode).toHaveBeenCalledWith('v1')
+    expect(onCanvasClick).not.toHaveBeenCalled()
+  })
+
+  it('a real double-click — two clicks then the dblclick — selects on the way and opens the field', () => {
+    // jsdom's fireEvent.doubleClick dispatches only the dblclick; a browser fires the two
+    // clicks first, and the pick answers each of them before the field opens.
+    const { onSelectNode, onOpenLabel } = renderLabels()
+    const target = screen.getByTestId('section-name-v1')
+    fireEvent.click(target)
+    fireEvent.click(target)
+    fireEvent.doubleClick(target)
+    expect(onSelectNode).toHaveBeenCalledTimes(2)
+    expect(onOpenLabel).toHaveBeenCalledTimes(1)
+  })
+
+  it('a click on the open name field is the field\'s own, and selects nothing', () => {
+    const labelEditing: LabelEditing = { nodeId: 'v1', svgX: 100, svgY: 100, svgW: 100, current: 'Wine' }
+    const { onSelectNode } = renderLabels({ labelEditing })
+    const field = document.querySelector('foreignObject input') as HTMLInputElement
+    fireEvent.click(field)
+    expect(onSelectNode).not.toHaveBeenCalled()
   })
 })
