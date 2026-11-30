@@ -495,8 +495,10 @@ export function PlanViewCanvas(props: PlanViewCanvasProps): ReactNode {
       const local = affineApply(affineInvert(item.worldTransform), at)
       // #59 §5: `Pick on canvas` is a tool like any other, so it goes through the same
       // resolver — the same 12 CSS px of acquisition at this zoom, the same tie-break, and the
-      // same nine switches. `viewport.zoom` is pixels per millimetre, which is what converts.
-      const snap = resolveSnap(originCandidates, local, viewport.zoom, snapKinds)
+      // same nine switches. The scene is drawn in Floor millimetres at `viewport.zoom` pixels
+      // per millimetre, so one pixel is 1/zoom millimetres: the resolver wants millimetres per
+      // pixel, and handing it the zoom made the reach 12 mm at 12× and 1 mm at 0.5×.
+      const snap = resolveSnap(originCandidates, local, 1 / viewport.zoom, snapKinds)
       onPickOrigin(snap?.point ?? local)
       return
     }
