@@ -5,8 +5,8 @@
  * is keyed by what the warnings engine answered rather than by the Project's revision, so it is
  * a second display list and never a layer of the Floor's own. That is also what keeps criterion
  * 7's second half true by construction — **the export never sees this function**. `compose.ts`
- * builds its sheets from `drawPlanView` and `drawWalls`, and a warning that is not in those two
- * is not on a drawing, whatever the model says.
+ * builds its plan sheets from `drawFloorView`, and a warning that is not in it is not on a
+ * drawing, whatever the model says.
  *
  * Placement is the whole interest of the file. Eight outward positions around the entity's
  * bounds are tried in a fixed order — the four corners, then the four edge midpoints — and the
