@@ -22,6 +22,7 @@ const props = (over: Partial<Parameters<typeof RenovationToolStrip>[0]> = {}): P
   notice: null,
   onTool: vi.fn(),
   onMarkDemolition: vi.fn(),
+  onPlaceItem: vi.fn(),
   onTogglePick: vi.fn(),
   onNotice: vi.fn(),
   ...over,
@@ -73,6 +74,7 @@ describe('the tool strip', () => {
           notice={null}
           onTool={vi.fn()}
           onMarkDemolition={vi.fn()}
+          onPlaceItem={vi.fn()}
           onTogglePick={vi.fn()}
           onNotice={vi.fn()}
         />,
@@ -149,6 +151,17 @@ describe('the tool strip', () => {
     renderStrip({ display: 'combined', blocked: {}, onMarkDemolition })
     fireEvent.click(screen.getByTestId('renovation-tool-markDemolition'))
     expect(onMarkDemolition).toHaveBeenCalled()
+  })
+
+  // #133: `Place item` is a row of its own, and the command it runs is opening the Library menu —
+  // there is no `placeItem` tool to arm, so the strip cannot arm one.
+  it('opens the Library menu from the `Place item` row', () => {
+    const onPlaceItem = vi.fn()
+    renderStrip({ display: 'proposed', onPlaceItem })
+    const button = screen.getByTestId('renovation-tool-placeItem')
+    expect(button).toBeEnabled()
+    fireEvent.click(button)
+    expect(onPlaceItem).toHaveBeenCalled()
   })
 
   it('disables `Mark demolition` and says it needs one selection', () => {

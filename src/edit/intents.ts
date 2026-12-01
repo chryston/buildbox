@@ -242,6 +242,22 @@ export type RenovationIntentType =
 export type IntentType = S7IntentType | RenovationIntentType
 
 /**
+ * Where one element edit goes: which Design Option's container, and which saved view it was drawn
+ * in. A caller that builds one once and hands it to several Intents — the workspace's tools, say —
+ * answers both questions the same way every time (#69 §7, #71 §2).
+ */
+export interface EditTarget {
+  designOptionId: EntityId | null
+  /**
+   * The saved view the tool was used in, which is what decides the Drawing Layer new content lands
+   * on and whether that layer may be edited here at all (#71 §2). Absent means no saved view is in
+   * play — a Project-level surface, or a caller that predates layers — and the layer's Project
+   * defaults apply: new content still goes to its default layer, and nothing is refused.
+   */
+  viewId?: EntityId | null
+}
+
+/**
  * Which container an element edit writes into (#69 §7).
  *
  * Every Wall, Opening, Room and Placed Item edit takes one, and the S7 handlers do not read it
@@ -251,16 +267,7 @@ export type IntentType = S7IntentType | RenovationIntentType
  * flag can make.
  */
 export interface IntentTarget {
-  target?: {
-    designOptionId: EntityId | null
-    /**
-     * The saved view the tool was used in, which is what decides the Drawing Layer new content lands
-     * on and whether that layer may be edited here at all (#71 §2). Absent means no saved view is in
-     * play — a Project-level surface, or a caller that predates layers — and the layer's Project
-     * defaults apply: new content still goes to its default layer, and nothing is refused.
-     */
-    viewId?: EntityId | null
-  }
+  target?: EditTarget
 }
 
 /** The payload each Intent type carries. */

@@ -8,7 +8,7 @@
  * the only group that comes and goes is `View & selection`, which exists only below
  * 1024 px where the rail is a drawer.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { STRINGS } from '../strings'
 
@@ -85,16 +85,32 @@ export function WorkspaceToolbar({ groups }: { groups: readonly ToolbarGroup[] }
 /**
  * A toolbar dropdown: the panel is an absolutely-positioned overlay, so opening it
  * changes neither the row's height nor the position of any other control.
+ *
+ * The open state is the menu's own unless a caller passes `open` — which is how the renovation
+ * strip's `Place item` row can open the Library menu from outside the rail (#133). `open` and
+ * `onOpenChange` stand on their own: a caller that owns the state still gets the menu's own click
+ * and dismiss handling, and one that only watches is told about every change.
  */
 export function ToolbarMenu(props: {
   label: string
   testId: string
   disabled?: boolean
   align?: 'left' | 'right'
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
   children: ReactNode
 }): ReactNode {
-  const { label, testId, disabled = false, align = 'left', children } = props
-  const [open, setOpen] = useState(false)
+  const { label, testId, disabled = false, align = 'left', open: controlled, onOpenChange, children } = props
+  const [inner, setInner] = useState(false)
+  const open = controlled ?? inner
+  // Stable across renders so the dismiss listeners are registered once per open, not once per render.
+  const setOpen = useCallback(
+    (next: boolean): void => {
+      setInner(next)
+      onOpenChange?.(next)
+    },
+    [onOpenChange],
+  )
   const anchorRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -111,7 +127,7 @@ export function ToolbarMenu(props: {
       window.removeEventListener('pointerdown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [open])
+  }, [open, setOpen])
 
   return (
     <div className="bb-workspace-menu-anchor" ref={anchorRef}>
@@ -122,7 +138,7 @@ export function ToolbarMenu(props: {
         aria-expanded={open ? 'true' : 'false'}
         disabled={disabled}
         className="bb-workspace-tool-button"
-        onClick={() => setOpen((current) => !current)}
+        onClick={() => setOpen(!open)}
       >
         {label} <span aria-hidden="true">▾</span>
       </button>

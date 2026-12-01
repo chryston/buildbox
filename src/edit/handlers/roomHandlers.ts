@@ -24,7 +24,7 @@ import { TOLERANCE_MM, distance, edgeToFace, lengthOf, ontoFaceVector, pt } from
 import type { Locator, RoomIntent, RoomOutlineShape } from '../intents'
 import type { IntentHandler } from './context'
 import { creationLayerField } from './creationLayer'
-import { nextWallRef, refuse, requireFloor, sameJsonValue, spendIds } from './support'
+import { containerOf, effectiveView, isInOption, nextWallRef, proposedProvenance, refuse, requireFloor, sameJsonValue, spendIds } from './support'
 import { checkRoomProposal, edgeName, faceOf, roomPath, requireRoom, requireWall, wallPathOf } from './roomSupport'
 
 /** The pack the fixed shelter entry lives in (#64). */
@@ -68,23 +68,29 @@ const onFace = (edge: LineSegment, from: Pt, wall: Wall, side: 'left' | 'right')
 const createRoom: IntentHandler<'room.create'> = {
   run({ project, draft, intent }) {
     const floor = requireFloor(project, intent.payload.floorId)
+    // With a `target` the Room is proposed work (#133): it is numbered past, and checked against,
+    // the Rooms this Option draws — the survey plus what the Option has already invented — rather
+    // than the survey alone.
+    const view = effectiveView(project, intent.payload.floorId, intent.payload.target?.designOptionId)
     const [roomId, ...segmentIds] = spendIds(
       intent.ids,
       1 + shapeEdgeCount(intent.payload.outline),
       'room.create',
     )
+    const container = containerOf(draft, intent.payload.target?.designOptionId)
     const room: Room = {
       id: roomId,
       floorId: floor.id,
-      name: intent.payload.name ?? nextRoomName(project),
+      name: intent.payload.name ?? nextRoomName(view),
       outline: withIds(intent.payload.outline, segmentIds),
       wallFaceRefs: [],
+      ...proposedProvenance(isInOption(container, draft)),
       // A Room is surveyed built fabric like the Walls around it, which is the layer decision #71 §2
       // owns: new Rooms join `Structure`.
       ...creationLayerField(project, intent.payload.target?.viewId, 'fabric'),
     }
-    checkRoomProposal(project, room)
-    draft.existingModel.rooms.push(room)
+    checkRoomProposal(view, room)
+    container.rooms.push(room)
   },
   locate: (_project, intent) => planLocator(intent.payload.floorId),
 }
@@ -221,6 +227,19 @@ function lineJoin(a: { start: Pt; end: Pt }, b: { start: Pt; end: Pt }): Pt | nu
 const placeShelter: IntentHandler<'room.placeShelter'> = {
   run({ project, draft, intent }) {
     const floor = requireFloor(project, intent.payload.floorId)
+    // With a `target` the whole pack — its Walls, its door and the Room between them — is proposed
+    // work (#133): it is drawn in that Option's container and measured against what that Option
+    // draws, not against the survey alone.
+    const container = containerOf(draft, intent.payload.target?.designOptionId)
+    const inOption = isInOption(container, draft)
+    const view = effectiveView(project, floor.id, intent.payload.target?.designOptionId)
+    // A Wall reference is allocated once and never reused, and it is unique in the Project (#64 §1),
+    // so the pack counts against a scratch view of the destination as each Wall takes its number —
+    // the effective model, because a reference has to differ from the Option's own Walls too (#72).
+    const ground: Project = {
+      ...view,
+      existingModel: { ...view.existingModel, walls: [...view.existingModel.walls] },
+    }
     const entry = getPresetEntry(HDB_BTO_TYPICAL, 'shelter.household')
     if (entry.kind !== 'shelter') {
       refuse('invalid-shape', `existingModel`, 'The household shelter pack entry is not a shelter.')
@@ -281,7 +300,7 @@ const placeShelter: IntentHandler<'room.placeShelter'> = {
       // `nextWallRef` reads the Project it is given, so each Wall takes the next number.
       const wall: Wall = {
         id: wallIds[index],
-        ref: nextWallRef(draft),
+        ref: nextWallRef(ground),
         floorId: floor.id,
         line: { kind: 'line', start: pt(start.x, start.y), end: pt(end.x, end.y) },
         thickness: wallThickness,
@@ -289,8 +308,10 @@ const placeShelter: IntentHandler<'room.placeShelter'> = {
         baseElevation: 0,
         height,
         ...layer,
+        ...proposedProvenance(inOption),
       }
-      draft.existingModel.walls.push(wall)
+      ground.existingModel.walls.push(wall)
+      container.walls.push(wall)
       return wall
     })
 
@@ -314,6 +335,7 @@ const placeShelter: IntentHandler<'room.placeShelter'> = {
         { wallId: wall.id, end: 'end' },
         { wallId: walls[(index + 1) % walls.length].id, end: 'start' },
       ],
+      ...proposedProvenance(inOption),
     }))
 
     // The door goes in the side the pack calls the interior width — the first such Edge in
@@ -330,7 +352,7 @@ const placeShelter: IntentHandler<'room.placeShelter'> = {
       floorId: floor.id,
       hostWallId: host.id,
       kind: 'door',
-      label: nextOpeningLabel(project.existingModel.openings, 'door'),
+      label: nextOpeningLabel(view.existingModel.openings, 'door'),
       start: (distance(host.line.start, host.line.end) - doorWidth) / 2,
       width: doorWidth,
       sill: 0,
@@ -338,13 +360,22 @@ const placeShelter: IntentHandler<'room.placeShelter'> = {
       swing: 'left',
       hingeSide: 'start',
       ...layer,
+      ...proposedProvenance(inOption),
     }
 
-    const room: Room = { id: roomId, floorId: floor.id, name: nextRoomName(project), outline, wallFaceRefs, ...layer }
-    checkRoomProposal(project, room)
-    draft.existingModel.wallJunctions.push(...junctions)
-    draft.existingModel.openings.push(door)
-    draft.existingModel.rooms.push(room)
+    const room: Room = {
+      id: roomId,
+      floorId: floor.id,
+      name: nextRoomName(view),
+      outline,
+      wallFaceRefs,
+      ...layer,
+      ...proposedProvenance(inOption),
+    }
+    checkRoomProposal(view, room)
+    container.wallJunctions.push(...junctions)
+    container.openings.push(door)
+    container.rooms.push(room)
   },
   locate: (_project, intent) => planLocator(intent.payload.floorId),
 }

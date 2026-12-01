@@ -15,12 +15,15 @@ import { CUSTOM_PLAN_ENTRY, PLAN_CATALOGUE } from '../planCatalogue'
 import type { IntentType, Locator, PlanIntent } from '../intents'
 import type { Handler, IntentHandler } from './context'
 import {
+  containerOf,
   designPath,
   findDesign,
   floorPath,
   genericPlacementsOn,
+  isInOption,
   placedPath,
   placementsOf,
+  proposedProvenance,
   refuse,
   requireExtentValue,
   requireFloor,
@@ -87,6 +90,10 @@ const addObject: Handler<'plan.addObject'> = (ctx) => {
   if (entry === undefined) {
     refuse('unknown-target', 'payload.catalogKey', `No floor-plan catalog entry ${catalogKey} exists.`)
   }
+  const container = containerOf(ctx.draft, target?.designOptionId)
+  // The design itself is library, not proposal: #72 copies an Item Design between Projects whole,
+  // and the same one can stand in the survey and in three Options. Only this placement is proposed
+  // work (#133).
   ctx.draft.itemDesigns.push({
     id: itemDesignId,
     kind: 'generic',
@@ -98,13 +105,14 @@ const addObject: Handler<'plan.addObject'> = (ctx) => {
     color: entry.color,
     catalogKey,
   })
-  ctx.draft.existingModel.placedItems.push({
+  container.placedItems.push({
     id: placedItemId,
     itemDesignId,
     floorId,
     translation: centreAt(LEGACY_SPAWN_X_MM, LEGACY_SPAWN_Y_MM, entry.w, entry.h),
     rotationDeg: 0,
     baseElevation: entry.base,
+    ...proposedProvenance(isInOption(container, ctx.draft)),
     // A Placed Item is furniture, not fabric: it joins `Furniture` (#71 §2).
     ...creationLayerField(ctx.project, target?.viewId, 'item'),
   })
@@ -117,6 +125,9 @@ const addObject: Handler<'plan.addObject'> = (ctx) => {
  * fork-on-place behaviour #20 §3 allowed until S5 — a migrated `CustomTemplate` design now
  * gains a placement instead of a twin, so a design placed on two Floors is one design.
  * The new Placed Item spawns at the legacy corner with no turn and on the Floor Datum.
+ *
+ * With a `target` the placement is proposed work (#133) — the design it reuses stays in the
+ * Project's library, where every Option and the survey itself can also place it.
  */
 const placeDesign: Handler<'plan.placeDesign'> = (ctx) => {
   const { floorId, itemDesignId, target } = ctx.intent.payload
@@ -126,14 +137,16 @@ const placeDesign: Handler<'plan.placeDesign'> = (ctx) => {
   if (design === undefined) {
     refuse('unknown-target', designPath(itemDesignId), `No Item Design ${itemDesignId} is in this Project.`)
   }
+  const container = containerOf(ctx.draft, target?.designOptionId)
   const { width, depth } = designFootprintSize(design)
-  ctx.draft.existingModel.placedItems.push({
+  container.placedItems.push({
     id: placedItemId,
     itemDesignId,
     floorId,
     translation: centreAt(LEGACY_SPAWN_X_MM, LEGACY_SPAWN_Y_MM, width, depth),
     rotationDeg: 0,
     baseElevation: 0,
+    ...proposedProvenance(isInOption(container, ctx.draft)),
     ...creationLayerField(ctx.project, target?.viewId, 'item'),
   })
 }
