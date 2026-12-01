@@ -24,8 +24,8 @@
  * measures it and says so, while the default `npm run bench` prints the miss without measuring it;
  * it was 1 005 ms reading the whole
  * document (#69 §12) and 209 ms after the first scoping. What is left is structural: an ordinary
- * edit on this Project costs 27 ms — one Immer transaction, the acknowledgement prune, and the
- * scoped validation — and a correction is two transactions, because the edit is applied on its own
+ * edit on this Project is one Immer transaction, the acknowledgement prune and a scoped validation,
+ * and a correction is two transactions, because the edit is applied on its own
  * first to learn it as patches before the commit replays those patches onto every Option that stands
  * on the record. The per-Option validation and the fit sweep that follow now read only the records
  * the correction moved and the records that name them. Meeting 30 ms there means dropping the second

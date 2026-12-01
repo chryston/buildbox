@@ -14,14 +14,15 @@
  * measure anything else, so a change that quietly alters what is built throws instead of
  * producing a flattering number.
  *
- * `applyIntent` validates the whole Project on the way out (#42 §5), so one call is the apply
- * and validate the budget names. That pair already costs about 50 ms on this fixture for ANY
- * Intent — #26's whole-Project validation, which #47 measured and re-baselined at a 50 ms target
- * and a 100 ms limit for the same reason — so the cost belongs to the Project rather than to the
- * edit. The same call on the same fixture with no Walls at all, renaming it, is the control that
- * says how much. The Wall budget is therefore enforced on the difference — what the Walls and the
- * Junctions make the edit cost — and the absolute figure is reported either way, because a person
- * reading this bench has to be able to tell a Wall problem from a Project problem.
+ * `applyIntent` validates on the way out (#42 §5), scoped to the records the Transaction touched
+ * plus the records that name them (#69 §8), so one call is the apply and validate the budget names.
+ * What such a call pays that the Walls do not cause is the Project's own fixed cost — claiming
+ * every ID in the document, pruning stale acknowledgements, comparing the Room outlines — and the
+ * same call on the same fixture with no Walls at all, renaming it, measures exactly that. The Wall
+ * budget is therefore enforced on the difference, and the absolute figure is reported either way,
+ * because a person reading this bench has to be able to tell a Wall problem from a Project problem.
+ * Before #122 the control was 46 ms of whole-Project read and the difference came out negative,
+ * which is how that issue was found.
  *
  * The published rows come from `bench`; the budget is enforced on a median of repeated timed
  * runs, since a single sample is as likely to report a garbage collection as the work.

@@ -22,8 +22,9 @@ import { describe, expect, it } from 'vitest'
 import type { Project, ValidationScope } from '../domain'
 import { validateProject } from '../domain'
 import { arbCorruption, arbProject } from '../domain/testing'
+import { pt } from '../geometry'
 import { applyIntent } from './apply'
-import { intent } from './testing'
+import { idSource, intent, newProject } from './testing'
 import { validationScopeFor } from './validationScope'
 
 const PROPERTY_OPTIONS = { numRuns: 40 } as const
@@ -38,9 +39,21 @@ function long(title: string, fn: () => void): void {
 
 /** The collections a single-record edit can reach, and what it writes into one. */
 type ExistingKey = 'placedItems' | 'walls' | 'wallJunctions' | 'openings' | 'rooms'
-type CollectionKey = ExistingKey | 'itemDesigns' | 'meta' | 'floors'
+type CollectionKey = ExistingKey | 'itemDesigns' | 'meta' | 'floors' | 'views' | 'elevationViews' | 'drawingLayers'
 
-const COLLECTIONS: readonly CollectionKey[] = ['itemDesigns', 'placedItems', 'walls', 'wallJunctions', 'openings', 'rooms', 'meta', 'floors']
+const COLLECTIONS: readonly CollectionKey[] = [
+  'itemDesigns',
+  'placedItems',
+  'walls',
+  'wallJunctions',
+  'openings',
+  'rooms',
+  'meta',
+  'floors',
+  'views',
+  'elevationViews',
+  'drawingLayers',
+]
 
 /**
  * One record, one field, written through Immer so the patches are the ones `applyIntent` would
@@ -52,9 +65,15 @@ function editRecord(source: Project, key: CollectionKey, index: number): [Projec
       ? 1
       : key === 'floors'
         ? source.floors.length
-        : key === 'itemDesigns'
-          ? source.itemDesigns.length
-          : source.existingModel[key].length
+        : key === 'views'
+          ? source.views.length
+          : key === 'elevationViews'
+            ? (source.elevationViews ?? []).length
+            : key === 'drawingLayers'
+              ? (source.drawingLayers ?? []).length
+              : key === 'itemDesigns'
+                ? source.itemDesigns.length
+                : source.existingModel[key].length
   if (index >= length) return null
   return produce(source, key, index)
 }
@@ -68,6 +87,15 @@ function produce(source: Project, key: CollectionKey, index: number): [Project, 
         return
       case 'floors':
         draft.floors[index].name = `${draft.floors[index].name} x`
+        return
+      case 'views':
+        draft.views[index].name = `${draft.views[index].name} x`
+        return
+      case 'elevationViews':
+        draft.elevationViews![index].name = `${draft.elevationViews![index].name} x`
+        return
+      case 'drawingLayers':
+        draft.drawingLayers![index].name = `${draft.drawingLayers![index].name} x`
         return
       case 'itemDesigns':
         draft.itemDesigns[index].name = `${draft.itemDesigns[index].name} x`
@@ -180,12 +208,19 @@ describe('the scope a Transaction gets', () => {
   })
 
   long('falls back to the whole Project for a patch it cannot read', () => {
+    // Two ways a patch is unreadable. One is a path with no record in it at all. The other is the
+    // one that matters: a Floor or Drawing Layer that goes away or changes its ID dangles a
+    // reference held by a record this file would otherwise skip, and no referrer sweep here models
+    // `floorId` or `drawingLayerId` — so losing one reads the whole Project.
     fc.assert(
       fc.property(arbProject(), (project) => {
         const unidentifiable: readonly Patch[] = [
-          { op: 'replace', path: ['meta', 'name'], value: 'x' },
-          { op: 'replace', path: ['warningAcknowledgements', 0], value: {} },
+          { op: 'replace', path: ['existingModel'], value: {} },
           { op: 'remove', path: ['floors', 0] },
+          { op: 'replace', path: ['floors', 0], value: {} },
+          { op: 'replace', path: ['floors', 0, 'id'], value: 'floor-renamed' },
+          { op: 'remove', path: ['drawingLayers', 0] },
+          { op: 'replace', path: ['drawingLayers', 0, 'id'], value: 'layer-renamed' },
         ]
         for (const patch of unidentifiable) {
           expect(validationScopeFor([patch], project, project)).toBeNull()
@@ -193,6 +228,80 @@ describe('the scope a Transaction gets', () => {
       }),
       { numRuns: 5 },
     )
+  })
+
+  long('narrows the records whose own validators never take a scope', () => {
+    // Meta, preferences, Floors, Views, Drawing Layers, Comments, Annotations and the
+    // acknowledgement lists are read whole on every pass, whatever the scope, and no Item Design,
+    // Existing Model record or Design Option names any of them. So a patch that leaves such a
+    // record standing with the same ID cannot invalidate anything the scope skips — which is the
+    // whole point, because these are the Intents that used to cost a whole-document read.
+    //
+    // One exception, and it is the reason the second column is a list rather than a proof of
+    // emptiness: an `add` brings a record with an ID nobody had before, and `claimId` reports a
+    // collision on the *later* claimer, so the record whose ID was taken is untouched and only the
+    // new ID can put it back in scope.
+    fc.assert(
+      fc.property(arbProject(), (project) => {
+        const harmless: readonly (readonly [Patch, readonly string[]])[] = [
+          [{ op: 'replace', path: ['meta', 'name'], value: 'x' }, []],
+          [{ op: 'replace', path: ['preferences', 'displayUnit'], value: 'm' }, []],
+          [{ op: 'replace', path: ['floors', 0, 'name'], value: 'x' }, []],
+          [{ op: 'add', path: ['floors', 1], value: { id: 'floor-new', name: 'New', planViews: [] } }, ['floor-new']],
+          [{ op: 'replace', path: ['views', 0, 'name'], value: 'x' }, []],
+          [{ op: 'remove', path: ['views', 0] }, []],
+          [{ op: 'replace', path: ['elevationViews', 0, 'name'], value: 'x' }, []],
+          [{ op: 'replace', path: ['drawingLayers', 0, 'name'], value: 'x' }, []],
+          [{ op: 'add', path: ['drawingLayers', 1], value: { id: 'layer-new', name: 'New', color: '#000' } }, ['layer-new']],
+          [{ op: 'replace', path: ['warningAcknowledgements', 0], value: {} }, []],
+          // A Comment with no `id` in the patch is a record this file cannot name, and Comments are
+          // read whole anyway, so nothing is asked of the scope.
+          [{ op: 'add', path: ['comments', 0], value: {} }, []],
+          [{ op: 'remove', path: ['annotations', 0] }, []],
+          [{ op: 'replace', path: ['commentReferenceCounter'], value: 4 }, []],
+          [{ op: 'replace', path: ['annotationReferenceCounter'], value: 4 }, []],
+        ]
+        for (const [patch, expected] of harmless) {
+          const scope = validationScopeFor([patch], project, project)
+          if (scope === null) throw new Error(`${patch.path.join('.')} fell back to the whole Project`)
+          expect([...scope.entities].sort(), patch.path.join('.')).toEqual([...expected].sort())
+        }
+      }),
+      { numRuns: 5 },
+    )
+  })
+
+  long('pulls in the Skirting standing on the Wall it moved', () => {
+    // A Skirting is measured in millimetres along one face of one Wall, so it is an Opening's
+    // neighbour in every way that matters to a scope: move the host and the strip may no longer fit.
+    const project = newProject()
+    const floorId = project.floors[0]!.id
+    const next = idSource('scope')
+    const wallIds = next(1)
+    const walled = applyIntent(
+      project,
+      intent(
+        'wall.createChain',
+        {
+          floorId,
+          walls: [{ line: { kind: 'line', start: pt(0, 0), end: pt(4000, 0) }, thickness: 100, justification: 'centre', baseElevation: 0, height: 2600 }],
+          starts: [{ kind: 'free' }],
+          ends: [{ kind: 'free' }],
+        },
+        wallIds,
+      ),
+    )
+    if (!walled.ok) throw new Error(`the Wall this test stands a Skirting on was refused: ${walled.code} ${JSON.stringify(walled.problems)}`)
+    const skirtingId = next(1)[0]!
+    const skirted = applyIntent(
+      walled.project,
+      intent('skirting.create', { floorId, hostWallId: wallIds[0]!, side: 'left', start: 100, end: 3000, bottom: 0, height: 100, thickness: 15, label: 'Skirting SK-1' }, [skirtingId]),
+    )
+    if (!skirted.ok) throw new Error(`the Skirting this test stands was refused: ${skirted.code} ${JSON.stringify(skirted.problems)}`)
+    const after = skirted.project
+    const scope = validationScopeFor([{ op: 'replace', path: ['existingModel', 'walls', 0, 'thickness'], value: 200 }], after, after)
+    if (scope === null) throw new Error('a Wall thickness edit fell back to the whole Project')
+    expect(scope.entities.has(skirtingId)).toBe(true)
   })
 
   long('reads a collection written whole by comparing it to itself', () => {
@@ -322,6 +431,32 @@ describe('what a scope cannot hide', () => {
         const problems = validateProject(broken, scope)
         if (problems.ok === true) throw new Error('a duplicated Wall ID went unreported')
         expect(problems.problems.some((entry) => entry.code === 'duplicate-id')).toBe(true)
+      }),
+      { numRuns: 10 },
+    )
+  })
+
+  it('names the ID a new record brings, so the record that already had it reports', () => {
+    // Two heads, because two rules keep a record out of the scope and both must survive a new record
+    // borrowing an ID: a View, whose validator never takes a scope, and a Floor, scoped by a rule of
+    // its own. `claimId` reports on the *later* claimer only, and `indexIds` claims Floors and Views
+    // before Item Designs, so the untouched Item Design is the record that has to be re-read — which
+    // happens only if the scope names the ID the new record just took.
+    fc.assert(
+      fc.property(arbProject(), (project) => {
+        const design = project.itemDesigns[0]
+        fc.pre(design !== undefined && project.views.length > 0 && project.floors.length > 0)
+        for (const head of ['views', 'floors'] as const) {
+          const list: readonly { id: string }[] = project[head]
+          const added = { ...list[0]!, id: design.id }
+          const broken = { ...project, [head]: [...list, added] } as Project
+          const patches: readonly Patch[] = [{ op: 'add', path: [head, list.length], value: added }]
+          const scope = validationScopeFor(patches, project, broken)
+          expect(scope?.entities.has(design.id)).toBe(true)
+          const result = validateProject(broken, scope)
+          if (result.ok === true) throw new Error(`a ${head} that borrowed an Item Design ID went unreported`)
+          expect(result.problems.some((entry) => entry.code === 'duplicate-id')).toBe(true)
+        }
       }),
       { numRuns: 10 },
     )
