@@ -178,19 +178,23 @@ export function CabinetCanvas(props: CabinetCanvasProps) {
   const unitOfNode = (nodeId: string) => sceneLayout.units.find((u) =>
     u.voids.some((v) => v.nodeId === nodeId) || u.dividers.some((d) => d.childAId === nodeId))
 
+  // The one node pick: the display list's void and divider shapes answer with it, and so does
+  // the name target that rides over a void's middle, whose single clicks are picks too (#93).
+  const selectNode = (id: string): void => {
+    // The Comment tool owns the click: the node is what the note is about, and selecting it would
+    // open its measurement fields on top of the editor (#80 §12).
+    if (props.onCommentNode !== undefined) {
+      props.onCommentNode(id)
+      return
+    }
+    const owner = unitOfNode(id)
+    if (owner !== undefined) props.onUnitClick(owner.unitId)
+    props.onSelectNode(id)
+  }
+
   const interactions: DisplayListInteractions = {
     onUnitClick: props.onUnitClick,
-    onSelectNode: (id) => {
-      // The Comment tool owns the click: the node is what the note is about, and selecting it would
-      // open its measurement fields on top of the editor (#80 §12).
-      if (props.onCommentNode !== undefined) {
-        props.onCommentNode(id)
-        return
-      }
-      const owner = unitOfNode(id)
-      if (owner !== undefined) props.onUnitClick(owner.unitId)
-      props.onSelectNode(id)
-    },
+    onSelectNode: selectNode,
     onUnlock: props.onUnlockNode,
     onDimensionClick: (id, axis, event) => {
       const box = event.currentTarget.getBoundingClientRect()
@@ -259,6 +263,13 @@ export function CabinetCanvas(props: CabinetCanvasProps) {
             editing={editing}
             labelEditing={labelEditing}
             onOpenLabel={setLabelEditing}
+            onSelectNode={(id) => {
+              // The name target is the naming affordance; with the Comment tool armed its click
+              // would anchor a note, and a naming double-click would anchor two (#80 §12). The
+              // void's own outline still answers the Comment tool — only the overlay abstains.
+              if (props.onCommentNode !== undefined) return
+              selectNode(id)
+            }}
             onCommitSize={handleCommitSize}
             onCommitLabel={props.onCommitLabel}
             onClose={() => setEditing(null)}

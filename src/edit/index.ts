@@ -50,6 +50,7 @@ export {
   type DragWallBody,
   type DragWallEndpoint,
   type DragWallJunction,
+  type EditTarget,
   type FlipOpeningHinge,
   type FlipOpeningSwing,
   type ForkItemDesign,

@@ -14,6 +14,29 @@ import { fitCheck, pngSize, sheetOf } from './fit'
 import { exportFiles } from './index'
 import type { ExportDeps, Recipe } from './types'
 
+/**
+ * `fc.assert` that leaves a replayable seed behind when a property fails (#130).
+ *
+ * `verbose: 1` makes fast-check list every failing value it walked through on the way to the
+ * shrunk counterexample inside the thrown message, and the catch pulls that message's replay
+ * line — `{ seed, path, endOnFailure: true }` — and logs it under the test's own name, so a
+ * runner that truncates the error still leaves the seed that reproduces it.
+ */
+async function assertPropertyWithReplay<Ts extends [unknown, ...unknown[]]>(
+  property: fc.IProperty<Ts> | fc.IAsyncProperty<Ts>,
+  params: fc.Parameters<Ts>,
+): Promise<void> {
+  try {
+    await fc.assert(property, { ...params, verbose: 1 })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    const replay = /\{ seed: [-\d]+, path: "[^"]*", endOnFailure: true \}/.exec(message)?.[0]
+    const name = expect.getState().currentTestName ?? 'the property'
+    console.error(`${name}: replay with ${replay ?? 'the seed in the failure below'}`)
+    throw error
+  }
+}
+
 const depsFor = (instant: Date): ExportDeps => ({
   clock: {
     now: () => instant.toISOString(),
@@ -64,30 +87,35 @@ const recipeArb: fc.Arbitrary<Recipe> = fc.record({
   precision: one.precision,
 }))
 
+/**
+ * The clock the writer may be handed.
+ *
+ * `noInvalidDate` is the #130 pin (b3d7cc2): without it fast-check can hand in `new Date(NaN)`,
+ * which is not a clock reading and makes `depsFor` throw mid-property. The generator is the pin;
+ * the writer is not asked to second-guess the clock it was given.
+ */
+const instantArb = fc.date({
+  min: new Date('2020-01-01T00:00:00.000Z'),
+  max: new Date('2038-01-01T00:00:00.000Z'),
+  noInvalidDate: true,
+})
+
 describe('the export module under generated inputs', () => {
   it('writes the same bytes for the same recipe, however the clock reads', async () => {
-    await fc.assert(
-      fc.asyncProperty(
-        recipeArb,
-        fc.date({
-          min: new Date('2020-01-01T00:00:00.000Z'),
-          max: new Date('2038-01-01T00:00:00.000Z'),
-          noInvalidDate: true,
-        }),
-        async (recipe, instant) => {
-          const snapshot = { project, revision: 7 }
-          const deps = depsFor(instant)
-          const first = await exportFiles(snapshot, recipe, deps)
-          const second = await exportFiles(snapshot, recipe, deps)
-          expect(second.ok).toBe(first.ok)
-          if (!first.ok || !second.ok) return
-          expect(second.kind).toBe(first.kind)
-          if (first.kind === 'single' && second.kind === 'single') {
-            expect(second.file.name).toBe(first.file.name)
-            expect(Buffer.from(second.file.bytes).equals(Buffer.from(first.file.bytes))).toBe(true)
-          }
-        },
-      ),
+    await assertPropertyWithReplay(
+      fc.asyncProperty(recipeArb, instantArb, async (recipe, instant) => {
+        const snapshot = { project, revision: 7 }
+        const deps = depsFor(instant)
+        const first = await exportFiles(snapshot, recipe, deps)
+        const second = await exportFiles(snapshot, recipe, deps)
+        expect(second.ok).toBe(first.ok)
+        if (!first.ok || !second.ok) return
+        expect(second.kind).toBe(first.kind)
+        if (first.kind === 'single' && second.kind === 'single') {
+          expect(second.file.name).toBe(first.file.name)
+          expect(Buffer.from(second.file.bytes).equals(Buffer.from(first.file.bytes))).toBe(true)
+        }
+      }),
       { numRuns: 24 },
     )
   })
@@ -95,7 +123,7 @@ describe('the export module under generated inputs', () => {
   it('never writes a timestamp that is not the one it was given', async () => {
     // The clock is the only thing allowed to move between two runs, so the only bytes allowed to
     // differ are the ones that carry it.
-    await fc.assert(
+    await assertPropertyWithReplay(
       fc.asyncProperty(recipeArb, async (recipe) => {
         const snapshot = { project, revision: 7 }
         const morning = await exportFiles(snapshot, recipe, depsFor(new Date('2026-03-04T09:30:00.000Z')))
@@ -125,8 +153,8 @@ describe('the fit check under generated drawings', () => {
     })
     .filter((one) => Number.isFinite(one.x + one.y + one.w + one.h))
 
-  it('says "fits" only when the scaled drawing is inside the printable area', () => {
-    fc.assert(
+  it('says "fits" only when the scaled drawing is inside the printable area', async () => {
+    await assertPropertyWithReplay(
       fc.property(
         boundsArb,
         fc.constantFrom('A4' as const, 'A3' as const),
@@ -152,8 +180,8 @@ describe('the fit check under generated drawings', () => {
     )
   })
 
-  it('offers a way to fit whenever it refuses', () => {
-    fc.assert(
+  it('offers a way to fit whenever it refuses', async () => {
+    await assertPropertyWithReplay(
       fc.property(
         boundsArb,
         fc.constantFrom('A4' as const, 'A3' as const),
@@ -177,10 +205,10 @@ describe('the fit check under generated drawings', () => {
 })
 
 describe('the PNG size under generated sheets', () => {
-  it('never asks for more pixels than a PNG can hold (#61 criterion 3)', () => {
+  it('never asks for more pixels than a PNG can hold (#61 criterion 3)', async () => {
     // Whatever the sheet's shape, the long edge is the size that was chosen and the total stays
     // inside the ceiling a browser will still decode. A 100 m wall on A4 is not a special case.
-    fc.assert(
+    await assertPropertyWithReplay(
       fc.property(
         fc.double({ min: 1, max: 500_000, noNaN: true }),
         fc.double({ min: 1, max: 500_000, noNaN: true }),

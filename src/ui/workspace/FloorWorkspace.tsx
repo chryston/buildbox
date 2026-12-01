@@ -24,7 +24,7 @@ import type { BadgeSubject, LayerGates, MarkSubject, NoteBadgeSubject, NotePinSu
 import type { Annotation, AnnotationEndpoint, AnnotationPosition, AnnotationType, CommentAnchor, EntityId, ElevationView, Point2, Project, RenovationDisplay, WallClassification } from '../../domain'
 import { anchorChoosesScope, COMMENT_SCOPE_ALL, commentIsOpen, DEFAULT_COMMENT_PRIORITY, cabinetFeatureIds, DEFAULT_FEATURE_T, designOptionsOf, duplicateCommentIds, duplicateAnnotationIds, elevationViewsOf, isLinearFeature, ownerKindOfDesign, registeredFeatureIds, allServices, nextBeamLabel, nextSkirtingLabel, skirtingOf, skirtingLabel, nextOpeningLabel, summarizeFloorDependencies, viewDesignOptionId, viewRenovationDisplay, drawingLayerById, drawingLayersOf, NEW_LAYER_COLOR, UNLAYERED_LAYER_KEY, viewLayerSettingOverride, designHeight, beamsOf, annotationPositionIsRect, endpointIsAnchored, savedViewById, annotationDefaultLayerName, annotationDefaultLayerColor, ANNOTATION_SCOPE_ALL, DEFAULT_REVISION_CLOUD_WIDTH_MM, DEFAULT_REVISION_CLOUD_HEIGHT_MM, savedViewsOf, viewActiveLayerId } from '../../domain'
 import type { SessionAsset } from '../../session'
-import type { DeleteWallReview, Intent, IntentType, NotesDependencyReport, NotesResolution, PayloadOf, RoomOutlineShape } from '../../edit'
+import type { DeleteWallReview, EditTarget, Intent, IntentType, NotesDependencyReport, NotesResolution, PayloadOf, RoomOutlineShape } from '../../edit'
 import {
   usePlanImageSrc,
   useSaveStatus,
@@ -269,6 +269,24 @@ export function FloorWorkspace(): ReactNode {
    * every derivation below is the Existing Model exactly as it has always been.
    */
   const renovationOptionId = view !== null ? viewDesignOptionId(view) : null
+  /** The Renovation Display this view draws (#70 §3). */
+  const renovationDisplayNow: RenovationDisplay = view === null ? 'existing' : viewRenovationDisplay(view)
+  /**
+   * Where a new Wall, Opening, Room or Placed Item goes (#133). The Renovation Display is the mode
+   * switch, and the question it answers is whether this Display shows proposed work at all. On
+   * `Proposed` or `Combined` a new record is work that does not exist yet, so it lands in the Option
+   * this view draws with an empty `predecessorIds` — invented from nothing (#69 §3). On `Existing` a
+   * new record is a change to the baseline every Option is drawn against, and on `Demolition` the
+   * Display shows none of the Option's work, so neither sends a Design Option: the write goes to the
+   * Existing Model and the correction review decides it (#69 §12).
+   */
+  const creationTarget = useMemo(
+    (): EditTarget => ({
+      designOptionId: renovationDisplayNow === 'proposed' || renovationDisplayNow === 'combined' ? renovationOptionId : null,
+      viewId: view?.id ?? null,
+    }),
+    [renovationDisplayNow, renovationOptionId, view?.id],
+  )
   /**
    * The State of every entity this view's Renovation Display draws, and the only list of what the
    * Display draws at all: an entity absent from it is not on the canvas (#70 criterion 7). The
@@ -722,6 +740,8 @@ export function FloorWorkspace(): ReactNode {
   const [duplicateFloorId, setDuplicateFloorId] = useState<string | null>(null)
   const [transferOpen, setTransferOpen] = useState(false)
   const [newItemOpen, setNewItemOpen] = useState(false)
+  /** Whether the Library menu is open — held here so the renovation strip's `Place item` row can open it (#133). */
+  const [libraryOpen, setLibraryOpen] = useState(false)
   const [forkOpen, setForkOpen] = useState(false)
   /** The shared-height preview panel of the selected design (#76 §1). */
   const [sharedDesignOpen, setSharedDesignOpen] = useState(false)
@@ -1143,7 +1163,7 @@ export function FloorWorkspace(): ReactNode {
     if (floorId === null) return
     if (roomDraftTarget === null) {
       pendingRoomFocus.current = true
-      send('room.create', { floorId, outline })
+      send('room.create', { floorId, outline, target: creationTarget })
     } else {
       send('room.setOutline', { roomId: roomDraftTarget, outline })
     }
@@ -1160,7 +1180,7 @@ export function FloorWorkspace(): ReactNode {
    */
   const placeShelter = (centre: Pt): void => {
     if (floorId === null) return
-    send('room.placeShelter', { floorId, centre, orientationDeg: 0 })
+    send('room.placeShelter', { floorId, centre, orientationDeg: 0, target: creationTarget })
     setShelterArmed(false)
     setShelterCentre(null)
   }
@@ -1232,6 +1252,7 @@ export function FloorWorkspace(): ReactNode {
       sill: preset.sill,
       head: preset.head,
       ...(preset.swing === undefined ? {} : { swing: preset.swing, hingeSide: 'start' }),
+      target: creationTarget,
     })
   }
 
@@ -1853,14 +1874,14 @@ export function FloorWorkspace(): ReactNode {
 
   const addObject = (catalogKey: string): void => {
     if (floorId === null) return
-    send('plan.addObject', { floorId, catalogKey })
+    send('plan.addObject', { floorId, catalogKey, target: creationTarget })
     select(lastPlacedId(session.getSnapshot().project, floorId))
   }
 
   /** Placing a design from the library is reuse: the same design, one more placement. */
   const placeDesign = (itemDesignId: string): void => {
     if (floorId === null) return
-    send('plan.placeDesign', { floorId, itemDesignId })
+    send('plan.placeDesign', { floorId, itemDesignId, target: creationTarget })
     select(lastPlacedId(session.getSnapshot().project, floorId))
   }
 
@@ -2236,7 +2257,7 @@ export function FloorWorkspace(): ReactNode {
       width: 112,
       label: STRINGS.addItem,
       content: (
-        <ToolbarMenu label={STRINGS.addItem} testId="add-item-menu">
+        <ToolbarMenu label={STRINGS.addItem} testId="add-item-menu" open={libraryOpen} onOpenChange={setLibraryOpen}>
           {/* Three sections (#57 §3): what this Project already has, the shipped catalogue,
               and the one way to author a shape of your own. */}
           <div className="bb-workspace-menu-heading">{STRINGS.inThisProject}</div>
@@ -2730,7 +2751,6 @@ export function FloorWorkspace(): ReactNode {
    * the same predecessor references the Replace Intent wrote (#69 §5), so the links are the model's
    * own history rather than a guess from geometry.
    */
-  const renovationDisplayNow: RenovationDisplay = view === null ? 'existing' : viewRenovationDisplay(view)
   const renovationTarget = useMemo((): RenovationInspectorTarget | null => {
     const id = wallSelection ?? openingSelection ?? roomSelection ?? beamSelection ?? skirtingSelection ?? serviceSelection ?? selection
     if (id === null || renovationStates === null) return null
@@ -3475,6 +3495,7 @@ export function FloorWorkspace(): ReactNode {
                 blocked={renovationBlocked}
                 onTool={setTool}
                 onMarkDemolition={markRenovationDemolition}
+                onPlaceItem={() => setLibraryOpen(true)}
                 onTogglePick={togglePickState}
                 onNotice={showRenovationNotice}
               />
@@ -4146,7 +4167,7 @@ export function FloorWorkspace(): ReactNode {
                   }}
                   onFinish={(chain: WallChainDraft) => {
                     // One chain, one Intent, one undo step (#26, #64 criterion 9).
-                    send('wall.createChain', chain)
+                    send('wall.createChain', { ...chain, target: creationTarget })
                     setWallDraft(null)
                   }}
                   floorId={floorId}

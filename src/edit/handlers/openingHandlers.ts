@@ -16,7 +16,7 @@ import type { EntityId, Project } from '../../domain'
 import type { Locator, OpeningIntent } from '../intents'
 import type { Handler, IntentHandler } from './context'
 import { creationLayerField } from './creationLayer'
-import { refuse, requireExtentValue, spendIds } from './support'
+import { containerOf, effectiveView, isInOption, proposedProvenance, refuse, requireExtentValue, spendIds } from './support'
 import {
   editOpening,
   openingField,
@@ -43,13 +43,19 @@ const openingFloor = (project: Project, openingId: EntityId): EntityId | null =>
  * entry is a starting point, never a live link — and the host is the one Wall this Opening is
  * an absence in. A Wall on another Floor is not a host: an Opening has no coordinates of its
  * own, so it cannot stand anywhere but on its Wall's Floor.
+ *
+ * With a `target` this is proposed work (#133): the host is read through that Option's own
+ * drawing, so a door can be cut into a Wall the same Option is proposing and into nothing the
+ * Option has taken down, and the record lands in the Option with an empty `predecessorIds` —
+ * invented from nothing, not succeeding anything (#69 §3).
  */
 const createOpening: Handler<'opening.create'> = (ctx) => {
   const { floorId, hostWallId, kind, label, start, width, sill, head, swing, hingeSide, target } = ctx.intent.payload
   if (!ctx.project.floors.some((floor) => floor.id === floorId)) {
     refuse('unknown-target', `floors[${floorId}]`, `No floor answers to ${floorId}.`)
   }
-  const host = ctx.project.existingModel.walls.find((wall) => wall.id === hostWallId)
+  const view = effectiveView(ctx.project, floorId, target?.designOptionId)
+  const host = view.existingModel.walls.find((wall) => wall.id === hostWallId)
   if (host === undefined) refuse('unknown-target', `existingModel.walls[${hostWallId}]`, `No wall answers to ${hostWallId}.`)
   if (host.floorId !== floorId) {
     refuse('unknown-target', `existingModel.walls[${hostWallId}]`, 'That wall is on another floor, so nothing can be cut into it from here.')
@@ -60,8 +66,9 @@ const createOpening: Handler<'opening.create'> = (ctx) => {
     refuse('invalid-opening', openingField(openingId, 'head'), 'The top of an opening has to be above its bottom.')
   }
   requireDoorFields(openingId, kind, swing, hingeSide)
-  requireFit(ctx.project, host, { id: openingId, label, kind, width }, start, width)
-  ctx.draft.existingModel.openings.push({
+  requireFit(view, host, { id: openingId, label, kind, width }, start, width)
+  const container = containerOf(ctx.draft, target?.designOptionId)
+  container.openings.push({
     id: openingId,
     floorId,
     hostWallId,
@@ -73,6 +80,7 @@ const createOpening: Handler<'opening.create'> = (ctx) => {
     head,
     ...(swing === undefined ? {} : { swing }),
     ...(hingeSide === undefined ? {} : { hingeSide }),
+    ...proposedProvenance(isInOption(container, ctx.draft)),
     // An Opening is built fabric like the Wall it is cut into (#71 §2).
     ...creationLayerField(ctx.project, target?.viewId, 'fabric'),
   })

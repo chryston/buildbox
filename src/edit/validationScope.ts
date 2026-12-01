@@ -13,20 +13,26 @@
  * Design Option, because each Option is a delta over that shared baseline.
  *
  * Anything this file cannot interpret returns `null`, which means "validate the whole Project" —
- * the answer that is always safe. Meta, preferences, Floors, Views and warning acknowledgements are
- * all in that group: they are cheap to validate and they can invalidate anything.
+ * the answer that is always safe. Two shapes reach it. One is a path with no record in it. The
+ * other is a Floor or Drawing Layer that goes away or changes its ID: every record names those by
+ * ID, no validator here widens a scope through them, and their own validators never take a scope,
+ * so only reading the whole Project can find what such an edit dangles.
+ *
+ * Everything else narrows. Meta, preferences, Floors, Views, Drawing Layers, Comments, Annotations
+ * and the acknowledgement lists are read whole on every pass whatever the scope, and nothing the
+ * scope can skip names them — so the Intents that write them cost a scope of nothing at all.
+ *
+ * One thing the narrowing must never swallow: Entity IDs are unique document-wide, and
+ * `claimId` reports on the *later* claimer only. A record this Transaction introduces therefore
+ * puts its own ID into the scope, which is what pulls in whatever already uses that ID and makes it
+ * report the collision.
  */
 import type { Patch } from 'immer'
-import { designOptionsOf } from '../domain'
-import type { Project, ValidationScope } from '../domain'
+import { beamsOf, designOptionsOf, ENTITY_COLLECTION_KEYS, servicesOf, skirtingOf } from '../domain'
+import type { EntityCollectionKey, EntityId, Project, ProposedModel, ValidationScope } from '../domain'
 
-/** The record collections of a model, named the same way in the Existing Model and in a proposal. */
-const COLLECTIONS = ['placedItems', 'walls', 'wallJunctions', 'openings', 'rooms'] as const
-
-type CollectionKey = (typeof COLLECTIONS)[number]
-
-const isCollectionKey = (value: unknown): value is CollectionKey =>
-  typeof value === 'string' && (COLLECTIONS as readonly string[]).includes(value)
+const isCollectionKey = (value: unknown): value is EntityCollectionKey =>
+  typeof value === 'string' && (ENTITY_COLLECTION_KEYS as readonly string[]).includes(value)
 
 const at = (list: unknown, index: unknown): unknown =>
   Array.isArray(list) && typeof index === 'number' ? list[index] : undefined
@@ -47,6 +53,12 @@ const slotId = (after: unknown, before: unknown, index: unknown): string | null 
 type Touched = { kind: 'all' } | { kind: 'ids'; ids: readonly string[]; baseline: boolean }
 
 const ALL: Touched = { kind: 'all' }
+
+/** A patch that can invalidate nothing the scope skips, so the scope needs no record at all. */
+const NONE: Touched = { kind: 'ids', ids: [], baseline: false }
+
+/** A scope naming exactly these records. */
+const idsOf = (ids: readonly string[]): Touched => ({ kind: 'ids', ids, baseline: false })
 
 /** The value at a patch path, walking through arrays and records alike. */
 function walk(root: unknown, path: readonly (string | number)[]): unknown {
@@ -113,9 +125,77 @@ const proposedOf = (record: unknown): Record<string, unknown> | null => {
   return typeof proposed === 'object' && proposed !== null ? (proposed as Record<string, unknown>) : null
 }
 
+/**
+ * One collection of a proposal. Beams, Skirtings and Services arrived after the first Design
+ * Options were written, so a Project that predates them carries no field at all — and a proposal
+ * that introduces none of a kind is free to leave it out; those three are read through the
+ * accessors that answer "no X" for that case (#77, #78, #79).
+ */
+const recordsOf = (
+  proposed: ProposedModel,
+  key: EntityCollectionKey,
+): readonly { id: EntityId; predecessorIds?: EntityId[] }[] =>
+  key === 'beams'
+    ? beamsOf(proposed)
+    : key === 'skirting'
+      ? skirtingOf(proposed)
+      : key === 'services'
+        ? servicesOf(proposed)
+        : proposed[key]
+
+/**
+ * The ID a patch brings into the Project, if it brings one. `indexIds` claims every ID document-wide
+ * and `claimId` reports on the later claimer only, so naming the new record's ID here is what drags
+ * in the record that was already using it — `inScope` matches on ID, so the twin is re-read and
+ * reports the collision the whole-Project pass used to.
+ */
+const introducedId = (patch: Patch): readonly string[] => {
+  if (patch.op !== 'add') return []
+  const id = idOf(patch.value)
+  return id === null ? [] : [id]
+}
+
+/**
+ * One patch against a collection whose records everything else names by ID, but which no referrer
+ * sweep here walks through: a Floor, or a Drawing Layer. Losing one, or renaming it, dangles a
+ * `floorId` or `drawingLayerId` held by a record the scope would skip, and neither collection's own
+ * validator takes a scope, so re-reading it would tell the pass nothing it did not already know.
+ * Only a write that leaves the record standing under the ID it had can be scoped.
+ */
+function scopedNamedRecord(patch: Patch): Touched {
+  const [, index, field] = patch.path
+  if (typeof index !== 'number') return ALL
+  if (field === 'id') return ALL
+  if (field === undefined) return patch.op === 'add' ? idsOf(introducedId(patch)) : ALL
+  return NONE
+}
+
+/**
+ * The top-level Project fields whose validators never take a scope — the pass reads every one of
+ * them whole whatever it is told — and which no Item Design, Existing Model record or Design Option
+ * names, so writing one invalidates nothing the scope skips. A field the schema grows later falls
+ * through to `ALL`, which is the safe direction.
+ */
+const UNSCOPED_HEADS: Record<string, true> = {
+  views: true,
+  elevationViews: true,
+  comments: true,
+  annotations: true,
+  warningAcknowledgements: true,
+  meta: true,
+  preferences: true,
+  id: true,
+  commentReferenceCounter: true,
+  annotationReferenceCounter: true,
+}
+
 /** One patch path, read against the Projects on either side of the edit. */
 function resolve(patch: Patch, before: Project, after: Project): Touched {
   const [head, second, third, fourth, fifth] = patch.path
+  // Ahead of the whole-collection read below, because a Floor or Drawing Layer written whole *is*
+  // one of those records lost, and comparing the two arrays would name only the record that went,
+  // which is the one thing no scoped validator looks at.
+  if (head === 'floors' || head === 'drawingLayers') return scopedNamedRecord(patch)
   // A whole collection written at once — the shape every Option handler uses when it rebuilds
   // `proposed.openings` — carries no index, so it is read by comparing the two arrays element by
   // element. Structural sharing is what makes that exact: a record Immer did not touch is the same
@@ -143,6 +223,9 @@ function resolve(patch: Patch, before: Project, after: Project): Touched {
     }
     return { kind: 'ids', ids: [optionId], baseline: false }
   }
+  // Views, Elevation Views, Comments, Annotations, warning acknowledgements, the two reference
+  // counters and the Project's own fields.
+  if (typeof head === 'string' && head in UNSCOPED_HEADS) return idsOf(introducedId(patch))
   return ALL
 }
 
@@ -176,23 +259,33 @@ function referrersOf(project: Project, entities: Set<string>): void {
   for (const room of model.rooms) {
     if (room.wallFaceRefs.some((reference) => wallMatters(reference.wallId))) entities.add(room.id)
   }
+  // A Skirting is measured in millimetres along one face of one Wall, exactly as an Opening is: move
+  // or thicken the host and the strip may hang off the end of it or stand inside the neighbouring
+  // Room. Beams and Services stand on their own reference lines and are hosted by nothing, so
+  // nothing reaches them this way.
+  for (const strip of skirtingOf(model)) {
+    if (wallMatters(strip.hostWallId)) entities.add(strip.id)
+  }
   for (const item of model.placedItems) {
     if (entities.has(item.itemDesignId)) entities.add(item.id)
   }
   for (const option of designOptionsOf(project)) {
-    const proposed = option.proposed as unknown as Record<CollectionKey, readonly { id: string; predecessorIds?: string[] }[]>
+    const proposed = option.proposed
     const touched =
       entities.has(option.id) ||
       option.demolishedIds.some((id) => entities.has(id)) ||
-      COLLECTIONS.some((key) =>
-        proposed[key].some((record) => (record.predecessorIds ?? []).some((id) => entities.has(id))),
+      // A proposed Placed Item names an Item Design the same way an Existing Model one does, and the
+      // Design is not one of the Option's own records, so this is the only hop that finds it.
+      proposed.placedItems.some((item) => entities.has(item.itemDesignId)) ||
+      ENTITY_COLLECTION_KEYS.some((key) =>
+        recordsOf(proposed, key).some((record) => (record.predecessorIds ?? []).some((id) => entities.has(id))),
       )
     if (touched === false) continue
     // An Option that is in scope is validated whole: its records reference each other freely, and
     // one Option is tens of records rather than the Project's thousands.
     entities.add(option.id)
-    for (const key of COLLECTIONS) {
-      for (const record of proposed[key]) entities.add(record.id)
+    for (const key of ENTITY_COLLECTION_KEYS) {
+      for (const record of recordsOf(proposed, key)) entities.add(record.id)
     }
   }
 }

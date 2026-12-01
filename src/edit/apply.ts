@@ -37,10 +37,14 @@ import { INTENT_HANDLERS } from './registry'
 import type { IntentHandler } from './handlers/context'
 
 enablePatches()
-// Immer deep-freezes every result by default. On the reference Project that is 15k nodes
-// frozen per Intent, which the 30 ms budget cannot pay for — and the Project is validated
-// whole on the way out anyway (#42 §5).
-setAutoFreeze(false)
+// Immer's own default, and the cheap one, spelled out rather than left implicit because #122
+// measured what the alternative costs. The freeze is incremental: a subtree this Transaction
+// did not touch was already frozen by the pass that made it, so writing one nested field of the
+// reference Project's 15k cabinet nodes costs microseconds. Turning it *off* costs the opposite —
+// Immer then walks every draft it finalized looking for unfinalized children, which measured 16.7 ms
+// for a single nested write (#122). A frozen Project is also what makes the same Project safe to
+// hand to the derive, drawing and export layers at once.
+setAutoFreeze(true)
 
 /** An erased handler, for the one dispatch below. The registry's key is the proof. */
 type AnyHandler = IntentHandler<IntentType>

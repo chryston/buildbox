@@ -16,10 +16,11 @@
  * - **A hidden tool's shortcut says why.** The workspace has no tool shortcuts of its own, so the
  *   strip brings its own, gated with the flag: `V D R W O M I`. Pressing one that this Display hides
  *   does nothing to the tool and prints `Mark demolition works in Demolition / Combined display`.
- * - **Two rows have no command to run yet.** `Place item` lives in the toolbar's Library menu and
- *   `Replace…` needs the dialog that asks what takes the entity's place. Both are shown — the table
- *   says the Display allows them — and both are disabled with the reason, the way a tool gated on
- *   calibration is (#64 criterion 11).
+ * - **One row has no command to run yet.** `Replace…` needs the dialog that asks what takes the
+ *   entity's place, so it is shown — the table says the Display allows it — and disabled with the
+ *   reason, the way a tool gated on calibration is (#64 criterion 11). `Place item` has a command,
+ *   just not one this strip owns: there is no `placeItem` tool to arm, so the row opens the
+ *   toolbar's Library menu instead (#133).
  */
 import { useEffect, type ReactNode } from 'react'
 import type { RenovationState } from '../../../derive'
@@ -126,7 +127,6 @@ const ROW_OF_TOOL: { [T in WorkspaceTool]: RenovationToolId | null } = {
 
 /** The rows whose command the app cannot run yet, and what the row says instead. */
 const DEFAULT_BLOCKED: Partial<Record<RenovationToolId, string>> = {
-  placeItem: RENOVATION_STRINGS.placeItemLivesInLibrary,
   replace: RENOVATION_STRINGS.replaceNeedsDialog,
 }
 
@@ -152,6 +152,12 @@ export interface RenovationToolStripProps {
   blocked?: Partial<Record<RenovationToolId, string>>
   onTool(tool: WorkspaceTool): void
   onMarkDemolition(): void
+  /**
+   * The `Place item` row (#133). There is no `placeItem` WorkspaceTool to arm — an item is chosen
+   * from the Library menu, which is a rail control rather than a tool — so the row asks the
+   * workspace to open that menu instead.
+   */
+  onPlaceItem(): void
   onTogglePick(state: RenovationState): void
   onNotice(notice: string | null): void
 }
@@ -163,12 +169,13 @@ const isTyping = (target: EventTarget | null): boolean => {
 }
 
 export function RenovationToolStrip(props: RenovationToolStripProps): ReactNode {
-  const { display, hasDesignOption, activeTool, pickStates, notice, blocked, onTool, onMarkDemolition, onTogglePick, onNotice } = props
+  const { display, hasDesignOption, activeTool, pickStates, notice, blocked, onTool, onMarkDemolition, onPlaceItem, onTogglePick, onNotice } = props
   const reasons = { ...DEFAULT_BLOCKED, ...blocked }
   const hidden = hiddenToolCount(display, hasDesignOption)
 
   const run = (tool: RenovationToolId): void => {
     if (tool === 'markDemolition') onMarkDemolition()
+    else if (tool === 'placeItem') onPlaceItem()
     else if (tool === 'wall') onTool('wall')
     else if (tool === 'opening') onTool('opening')
     else if (tool === 'room') onTool('line')
@@ -218,7 +225,7 @@ export function RenovationToolStrip(props: RenovationToolStripProps): ReactNode 
     return () => {
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [display, hasDesignOption, activeTool, onNotice, onTool, onMarkDemolition, reasons])
+  }, [display, hasDesignOption, activeTool, onNotice, onTool, onMarkDemolition, onPlaceItem, reasons])
 
   // A notice is a notice: it says its piece and goes away.
   useEffect(() => {
